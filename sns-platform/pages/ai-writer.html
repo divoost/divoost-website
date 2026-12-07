@@ -557,6 +557,41 @@
             }
         };
 
+        // ─── 멀티탭: 플랫폼별 이미지 생성 (각 플랫폼 네이티브 비율로) ───
+        window.generateImageForPlatform = async function(p){
+            var r = generatedResults[p];
+            if(!r || !r.imagePrompt){ showToast('이미지 프롬프트가 없습니다.', 'warn'); return; }
+            if(!window.SNSAI || !SNSAI.generateImage){ showToast('이미지 생성 모듈 로드 실패(새로고침)', 'error'); return; }
+            var preset = PLATFORM_PRESET[p] || {};
+            var size = preset.imgSizeGroup || getSelected('imgSizeGroup') || '1080x1080';
+            var aspect = IMG_SIZE_TO_ASPECT[size] || '1:1';
+            var model = 'flux-schnell';
+            var costCents = (SNSAI.IMAGE_MODELS && SNSAI.IMAGE_MODELS[model]) ? SNSAI.IMAGE_MODELS[model].chargedCents : 2;
+            if(!confirm((PLATFORM_LABEL[p] || p) + ' 이미지 1장 생성 (' + aspect + ').\n예상 차감: ' + fmtWon(costCents) + '\n계속할까요?')) return;
+
+            var resultEl = document.getElementById('mimg-' + p);
+            if(resultEl){ resultEl.innerHTML = '<div style="color:var(--ds-text-tertiary);font-size:.82rem">이미지 생성 중… (최대 30초)</div>'; }
+            try {
+                var res = await SNSAI.generateImage({ prompt: r.imagePrompt, model: model, aspect: aspect });
+                if(resultEl){
+                    resultEl.innerHTML =
+                        '<img src="' + res.url + '" alt="' + (PLATFORM_LABEL[p] || p) + ' 이미지" style="max-width:100%;border-radius:10px;border:1px solid var(--ds-border);display:block">' +
+                        '<div style="margin-top:6px;font-size:.74rem;color:var(--ds-text-tertiary)">차감 ' + fmtWon(res.chargedCents) + ' · 잔액 ' + fmtWon(res.balanceCents) + ' · <a href="' + res.url + '" target="_blank" rel="noopener" style="color:var(--ds-accent)">열기 ↗</a></div>';
+                }
+                _balanceCents = res.balanceCents;
+                updateCostPreview();
+                showToast((PLATFORM_LABEL[p] || p) + ' 이미지 생성 완료!', 'success');
+            } catch(err){
+                var msg = (err && err.message) ? err.message : '알 수 없는 오류';
+                if(err && err.code === 402){ msg = '크레딧이 부족합니다. 충전해주세요.'; }
+                else if(err && err.code === 401){ msg = '로그인이 필요합니다.'; }
+                else if(err && err.code === 403){ msg = '이 모델은 Pro 이상 플랜 전용입니다.'; }
+                if(resultEl){ resultEl.innerHTML = '<div style="color:var(--ds-danger-fg);font-size:.82rem">이미지 생성 실패: ' + msg + '</div>'; }
+                showToast('이미지 생성 실패: ' + msg, 'error');
+                console.error('generateImageForPlatform 실패', err);
+            }
+        };
+
         // ─── Chip group selection (single select within group) ───
         window.selectChip = function(el, groupId){
             document.querySelectorAll('#' + groupId + ' .option-chip').forEach(function(c){ c.classList.remove('selected'); });
@@ -899,7 +934,15 @@
                     tabsHtml += '<span class="hashtag-tag" onclick="copyToClipboard(\'' + tag.replace(/'/g,'\\\'') + '\');showToast(\'' + tag.replace(/'/g,'\\\'') + ' 복사됨!\')">' + tag + '</span>';
                 });
                 tabsHtml += '</div></div>';
-                tabsHtml += '<div class="image-prompt-area" style="margin-top:14px"><h4 style="font-size:.8rem;color:var(--ds-accent);margin-bottom:8px">🖼️ 이미지 프롬프트 제안</h4><div class="image-prompt-text">' + escapeHtml(r.imagePrompt) + '</div></div>';
+                tabsHtml += '<div class="image-prompt-area" style="margin-top:14px">' +
+                    '<h4 style="font-size:.8rem;color:var(--ds-accent);margin-bottom:8px">🖼️ 이미지 프롬프트 제안</h4>' +
+                    '<div class="image-prompt-text">' + escapeHtml(r.imagePrompt) + '</div>' +
+                    '<div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
+                        '<button class="ds-btn ds-btn-primary ds-btn-sm" onclick="generateImageForPlatform(\'' + p + '\')">🎨 이 플랫폼용 이미지 생성</button>' +
+                        '<span style="font-size:.72rem;color:var(--ds-text-tertiary)">' + ((PLATFORM_PRESET[p] ? (IMG_SIZE_TO_ASPECT[PLATFORM_PRESET[p].imgSizeGroup] || '1:1') : '1:1')) + ' 비율 · 예상 ₩28</span>' +
+                    '</div>' +
+                    '<div id="mimg-' + p + '" style="margin-top:12px"></div>' +
+                '</div>';
                 tabsHtml += '</div>';
             });
 
