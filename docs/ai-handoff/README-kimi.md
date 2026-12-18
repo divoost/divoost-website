@@ -7,8 +7,9 @@
 1. **이 파일** — 규칙·금지사항·역할
 2. [`01-project-brief.md`](01-project-brief.md) — 제품/비즈니스/아키텍처 기획서
 3. [`02-dev-context.md`](02-dev-context.md) — 코드 구조·컨벤션·현재 상태·다음 단계
-4. 원문 규칙: 저장소 루트의 `CLAUDE.md` (전체 개발 헌법)
-5. 현재 작업 지시서: `docs/shorts-factory-activation-plan.md`
+4. [`03-중요지침.md`](03-중요지침.md) — **실전 교훈(키 처리·레이트·날조금지·테스트·응답스타일) ★꼭 읽기**
+5. 원문 규칙: 저장소 루트의 `CLAUDE.md` (전체 개발 헌법)
+6. 현재 작업 지시서: `docs/shorts-factory-activation-plan.md`
 
 ## 🛑 Kimi가 반드시 지킬 절대 규칙
 1. **비밀키 코드 노출 금지** — API 키·토큰·비밀번호는 환경변수(Supabase Secrets / Edge Function env)에만. 코드·HTML·문서에 박지 말 것.
