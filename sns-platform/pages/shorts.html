@@ -59,6 +59,11 @@
             <i data-lucide="info" class="ds-icon ds-icon-sm"></i>
             <span>구조 시연용 데모입니다. 실제 영상 생성·렌더·자막·QC·재시도는 백엔드 작업큐/렌더 공급자 연동 후 연결됩니다. 긴 렌더는 동기 대기하지 않고 작업큐+상태 폴링을 사용합니다.</span>
         </div>
+        <!-- 계정 보호 안내: 수치는 백엔드 publish-guard의 DEFAULT_CHANNEL_POLICIES와 동일 기준 -->
+        <div class="d-note">
+            <i data-lucide="shield-check" class="ds-icon ds-icon-sm"></i>
+            <span>계정 보호: 다채널 자동 발행은 계정 정지(밴) 방지를 위해 <strong>채널당 24시간 최대 25회</strong>, <strong>발행 간 최소 5분 간격</strong>을 지킵니다. 한도·간격을 넘기면 해당 발행은 실패가 아니라 <strong>다음 주기로 자동 보류</strong>됩니다.</span>
+        </div>
 
         <div class="sf-grid">
             <!-- 좌측: 프로젝트 -->

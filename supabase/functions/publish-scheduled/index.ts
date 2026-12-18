@@ -50,6 +50,7 @@ serve(async (req) => {
   if (!due || due.length === 0) return json(200, { success: true, processed: 0 });
 
   let processed = 0;
+  let heldPosts = 0; // 가드 보류로 이번 주기에 미룬 건수(관측용)
 
   for (const post of due) {
     // 원자적 선점: pending → processing (다른 크론 실행과 중복 방지)
@@ -105,6 +106,16 @@ serve(async (req) => {
             message: `발행 보류(${guard.reason}) — 계정 보호를 위해 다음 주기에 재시도`,
           };
           blockedHold = true;
+          // 구조화 로그(관측). user_id는 앞 8자만(식별 최소화)
+          console.warn(JSON.stringify({
+            evt: "publish_guard_hold",
+            postId: post.id,
+            user: String(post.user_id || "").slice(0, 8),
+            channel,
+            reason: guard.reason,
+            retryAfterMs: guard.retryAfterMs ?? null,
+            at: new Date().toISOString(),
+          }));
           continue;
         }
 
@@ -153,6 +164,7 @@ serve(async (req) => {
     } else if (!anyFail && blockedHold) {
       // 보류만 발생(실발행 실패 없음): 시도 횟수 소모 없이 다음 크론 재시도
       // 선점 시 올린 attempts를 원복한다.
+      heldPosts++;
       await supabase
         .from("scheduled_posts")
         .update({ status: "pending", attempts: post.attempts || 0, result: results, last_error: null })
@@ -175,7 +187,9 @@ serve(async (req) => {
     }
   }
 
-  return json(200, { success: true, processed });
+  // RED 관측 요약(1줄): 처리/보류 집계
+  console.log(JSON.stringify({ evt: "publish_scheduled_summary", processed, held: heldPosts }));
+  return json(200, { success: true, processed, held: heldPosts });
 });
 
 function json(status: number, obj: any) {
