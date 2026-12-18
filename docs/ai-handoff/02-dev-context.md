@@ -9,9 +9,10 @@ divoost-website/
 │   └── admin/                 # 관리자 콘솔
 ├── supabase/functions/        # Edge Functions (Deno + TS)
 │   ├── _shared/               # cors, ai-models, providers, social-publish,
-│   │                          #   token-crypto, publish-guard(신규)
+│   │                          #   token-crypto, publish-guard, shorts-job(신규)
 │   ├── ai-generate-image/ · ai-generate-video/ · ai-generate-text/
-│   └── publish-scheduled/     # 예약 발행 크론 워커
+│   ├── publish-scheduled/     # 예약 발행 크론 워커
+│   └── shorts-dispatch/       # 숏폼 작업큐 디스패치(신규)
 ├── docs/                      # 스키마·가이드·지시서
 └── CLAUDE.md                  # 개발 헌법 (전체 규칙 원문)
 ```
@@ -59,11 +60,23 @@ divoost-website/
 - 승인 큐(`approved`)는 구조만 연결, 실작동 X(승인 테이블 없음, P5).
 - `node --experimental-strip-types --check`는 `.ts`를 JS로 파싱해 `as const` 등에서 실패함 → `--test` 실행 또는 타입 제거 후 구문 검증 사용.
 
+### 완료 (P2 작업큐 연결) ✅
+**shorts.html 데모 → 작업큐 스켈레톤** — 실호출 자리만 만들고 키 없으면 held(비용 0).
+- `supabase/functions/_shared/shorts-job.ts` — 순수 판정 로직(DB·네트워크 無)
+  - 입력 검증(제목/대본/모델/화멸비/초수) + held/queued 판정 + 상태 머신(queued→generating→succeeded|failed)
+  - held 3종: 공급자 키 없음(503) / 크레딧 부족(402) / 프리미엄 모델(403) — 전부 재시도 가능
+- `shorts-job.test.ts` — 21케이스(검증·held 판정·HTTP 매핑·상태 머신·경계값) 전부 통과
+- `supabase/functions/shorts-dispatch/index.ts` — Edge Function(POST 등록 202 / GET 상태 평)
+  - JWT 인증 → 검증 → 잔액/요금제 확인(조회 실패 시 fail-closed 500) → 판정 → 메모리 저장소 등록
+  - **주의**: 작업 저장소는 격리 인스턴스 메모리(코드 내 주석). DB 영속화는 P3/P5에서 스키마 승인 후
+- `sns-platform/pages/shorts.html` — 작업큐 등록 UI(모델 선택·예상 비용·상태 표시) 연결
+- ⚠️ 한계: 실제 렌더 호출은 P3(비용 게이트)에서 연결. 날조·가짜 성공 없음
+
 ## 5. 다음 단계 (비용·게이트 표시)
 | 단계 | 내용 | 비용 | 게이트 |
 |---|---|---|---|
-| P0 | 가드 Supabase 배포·실동작 검증 | 0 | 마스터 직접 |
-| P2 | shorts.html 데모 → 작업큐 스켈레톤 연결(키 없으면 held) | 0 | 없음 |
+| P0 | 가드·디스패치 Supabase 배포·실동작 검증 | 0 | 마스터 직접 |
+| ~~P2~~ | ✅ 머지됨 (PR #171) | 0 | — |
 | P5(일부) | 승인 큐 실작동 | 0 | ⚠️ 운영DB 테이블 → 마스터 승인 |
 | P3 | Replicate/Fal 영상키 실생성 | **발생** | ⚠️ 예산 승인 |
 | P4 | TikTok/YouTube 등 채널 확장 | 0(코드) | ⚠️ SNS 앱 승인 선행 |
