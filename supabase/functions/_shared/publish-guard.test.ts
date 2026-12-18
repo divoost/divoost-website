@@ -1,0 +1,146 @@
+// publish-guard 테스트.
+// 러너 부재로 node v22 내장(TS strip-types)을 사용:
+//   node --experimental-strip-types --test supabase/functions/_shared/publish-guard.test.ts
+// Deno 배포에는 포함되지 않는다(node:test import).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  evaluatePublishGuard,
+  GUARD_REASON,
+  type ChannelPolicy,
+} from "./publish-guard.ts";
+
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+
+const basePolicy: ChannelPolicy = {
+  dailyLimit: 10,
+  minIntervalMs: 30 * MIN,
+  requiresApproval: false,
+};
+
+test("승인 필요 채널인데 미승인이면 차단한다", () => {
+  const r = evaluatePublishGuard({
+    nowMs: 1_000 * HOUR,
+    recentPublishMs: [],
+    approved: false,
+    policy: { ...basePolicy, requiresApproval: true },
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.NEEDS_APPROVAL);
+});
+
+test("승인 필요 채널이 승인되면 통과한다", () => {
+  const r = evaluatePublishGuard({
+    nowMs: 1_000 * HOUR,
+    recentPublishMs: [],
+    approved: true,
+    policy: { ...basePolicy, requiresApproval: true },
+  });
+  assert.equal(r.allowed, true);
+});
+
+test("최근 24시간 발행 수가 한도에 도달하면 차단한다", () => {
+  const now = 1_000 * HOUR;
+  const history = Array.from({ length: 10 }, (_, i) => now - i * HOUR); // 10건, 모두 24h 내
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: history,
+    approved: true,
+    policy: { ...basePolicy, minIntervalMs: 0 },
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.DAILY_LIMIT);
+});
+
+test("24시간 밖의 발행은 한도 집계에서 제외한다", () => {
+  const now = 1_000 * HOUR;
+  const history = Array.from({ length: 10 }, (_, i) => now - 25 * HOUR - i * HOUR); // 모두 24h 밖
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: history,
+    approved: true,
+    policy: { ...basePolicy, minIntervalMs: 0 },
+  });
+  assert.equal(r.allowed, true);
+});
+
+test("직전 발행과의 간격이 최소 간격보다 짧으면 차단하고 남은 시간을 돌려준다", () => {
+  const now = 1_000 * HOUR;
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: [now - 10 * MIN], // 10분 전
+    approved: true,
+    policy: { ...basePolicy, minIntervalMs: 30 * MIN },
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.MIN_INTERVAL);
+  assert.equal(r.retryAfterMs, 20 * MIN);
+});
+
+test("최소 간격을 충족하면 통과한다", () => {
+  const now = 1_000 * HOUR;
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: [now - 40 * MIN],
+    approved: true,
+    policy: { ...basePolicy, minIntervalMs: 30 * MIN },
+  });
+  assert.equal(r.allowed, true);
+});
+
+test("발행 이력이 비어 있으면 통과한다", () => {
+  const r = evaluatePublishGuard({
+    nowMs: 1_000 * HOUR,
+    recentPublishMs: [],
+    approved: true,
+    policy: basePolicy,
+  });
+  assert.equal(r.allowed, true);
+});
+
+test("정책이 없는 채널은 차단한다(unknown_channel)", () => {
+  const r = evaluatePublishGuard({
+    nowMs: 1_000 * HOUR,
+    recentPublishMs: [],
+    approved: true,
+    policy: null,
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.UNKNOWN_CHANNEL);
+});
+
+test("미래 시각이 섞여 있어도 간격 계산에서 제외한다", () => {
+  const now = 1_000 * HOUR;
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: [now + 5 * HOUR, now - 40 * MIN], // 미래값 1개 + 과거값 1개
+    approved: true,
+    policy: { ...basePolicy, minIntervalMs: 30 * MIN },
+  });
+  assert.equal(r.allowed, true); // 과거(40분 전) 기준이면 간격 충족
+});
+
+test("일일 한도가 0이면 항상 차단한다", () => {
+  const r = evaluatePublishGuard({
+    nowMs: 1_000 * HOUR,
+    recentPublishMs: [],
+    approved: true,
+    policy: { ...basePolicy, dailyLimit: 0 },
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.DAILY_LIMIT);
+});
+
+test("일일 한도가 음수면 무제한으로 간주한다", () => {
+  const now = 1_000 * HOUR;
+  const history = Array.from({ length: 100 }, (_, i) => now - i * MIN);
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: history,
+    approved: true,
+    policy: { dailyLimit: -1, minIntervalMs: 0, requiresApproval: false },
+  });
+  assert.equal(r.allowed, true);
+});
