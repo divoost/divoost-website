@@ -6,6 +6,7 @@
 //   1) 승인 큐  — requiresApproval 채널은 approved=true 여야 통과
 //   2) 일일 한도 — 최근 24시간 발행 수가 dailyLimit 미만이어야 통과
 //   3) 최소 간격 — 직전 발행과의 간격이 minIntervalMs 이상이어야 통과
+// 이력 조회는 호출부가 주입하며, 조회 실패 시 발행하지 않고 보류(fail-closed)한다.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -15,6 +16,7 @@ export const GUARD_REASON = {
   DAILY_LIMIT: "daily_limit",
   MIN_INTERVAL: "min_interval",
   UNKNOWN_CHANNEL: "unknown_channel",
+  HISTORY_UNAVAILABLE: "history_unavailable",
 } as const;
 
 export type GuardReason = (typeof GUARD_REASON)[keyof typeof GUARD_REASON];
@@ -93,4 +95,40 @@ export function evaluatePublishGuard(input: GuardInput): GuardResult {
   }
 
   return { allowed: true };
+}
+
+export interface GuardWithHistoryInput extends Omit<GuardInput, "recentPublishMs"> {
+  loadRecentPublishMs: () => Promise<number[] | null | undefined>; // 발행 이력 조회 함수(호출부 주입)
+}
+
+/**
+ * 이력 조회를 포함해 발행 허용 여부를 판정한다.
+ * 이력 조회가 실패하면 이력 0건으로 간주해 통과시키지 않고 보류(fail-closed)한다.
+ */
+export async function evaluatePublishGuardWithHistory(
+  input: GuardWithHistoryInput,
+): Promise<GuardResult> {
+  const { loadRecentPublishMs, ...guardInput } = input;
+
+  // 정책 없음·미승인은 이력 조회 전에 차단해 불필요한 DB 조회를 막는다
+  if (!guardInput.policy) {
+    return { allowed: false, reason: GUARD_REASON.UNKNOWN_CHANNEL };
+  }
+  if (guardInput.policy.requiresApproval && !guardInput.approved) {
+    return { allowed: false, reason: GUARD_REASON.NEEDS_APPROVAL };
+  }
+
+  let recentPublishMs: number[];
+  try {
+    const loaded = await loadRecentPublishMs();
+    recentPublishMs = Array.isArray(loaded) ? loaded : [];
+  } catch (err) {
+    console.error(JSON.stringify({
+      evt: "publish_guard_history_error",
+      message: err instanceof Error ? err.message : String(err),
+    }));
+    return { allowed: false, reason: GUARD_REASON.HISTORY_UNAVAILABLE };
+  }
+
+  return evaluatePublishGuard({ ...guardInput, recentPublishMs });
 }
