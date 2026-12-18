@@ -92,6 +92,20 @@
                     </div>
                     <button class="ds-btn ds-btn-secondary" id="sfRightsBtn"><i data-lucide="check" class="ds-icon ds-icon-sm"></i> 검수 체크</button>
                 </div>
+
+                <div class="sf-section-label" style="margin-top:22px">영상 생성 요청 (작업큐)</div>
+                <div class="sf-rights" style="margin-bottom:10px">
+                    <div class="sf-rights-info">
+                        <i data-lucide="clapperboard" class="ds-icon ds-icon-sm"></i>
+                        <span class="sf-rights-text">대본을 백엔드 작업큐로 전달합니다</span>
+                    </div>
+                    <select id="sfModel" class="ds-input" style="min-width:190px"></select>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                    <button class="ds-btn ds-btn-primary" id="sfDispatchBtn"><i data-lucide="send" class="ds-icon ds-icon-sm"></i> 작업큐 등록</button>
+                    <span id="sfCost" class="sf-meta-item"></span>
+                </div>
+                <div id="sfQueueStatus" style="display:none;margin-top:12px" class="d-note"></div>
             </section>
 
             <!-- 우측: 9:16 프리뷰 -->
@@ -140,12 +154,104 @@
                 });
             }
 
+            // ─── 작업큐 연결 (shorts-dispatch Edge Function) ───
+            var SUPABASE_URL = 'https://unruyezigyybnuvgdgdt.supabase.co';
+            var SUPABASE_KEY = 'sb_publishable_CTq6ypxtybUPWUcYptiQ0A_mOa0b2hs';
+            var PROJECT_TITLE = '15초 데일리 케어 숏폼';
+            var SCRIPT_TEXT = '아침 스킨케어, 바쁜 날에도 간단하게 ✨';
+
+            function getAuthToken(){
+                try {
+                    var s = JSON.parse(localStorage.getItem('snsAuthSession') || 'null');
+                    return s ? s.access_token : null;
+                } catch(e){ return null; }
+            }
+
+            function fillModelSelect(){
+                var sel = document.getElementById('sfModel');
+                if(!sel || !window.SNSAI){ return; }
+                var models = window.SNSAI.listVideoModels();
+                var html = '';
+                for(var i=0;i<models.length;i++){
+                    html += '<option value="' + models[i].id + '">' + models[i].label + '</option>';
+                }
+                sel.innerHTML = html;
+                sel.addEventListener('change', renderCost);
+                renderCost();
+            }
+
+            function renderCost(){
+                var sel = document.getElementById('sfModel');
+                var costEl = document.getElementById('sfCost');
+                if(!sel || !costEl || !window.SNSAI){ return; }
+                var usd = window.SNSAI.estimateCost('video', sel.value, {});
+                costEl.innerHTML = '예상 비용 <strong>$' + usd.toFixed(2) + '</strong>';
+            }
+
+            function setStatus(kind, message){
+                var box = document.getElementById('sfQueueStatus');
+                if(!box){ return; }
+                box.style.display = message ? '' : 'none';
+                box.innerHTML = '<i data-lucide="' + (kind === 'error' ? 'alert-triangle' : 'info') + '" class="ds-icon ds-icon-sm"></i><span>' + message + '</span>';
+                if(window.lucide){ lucide.createIcons(); }
+            }
+
+            function bindDispatch(){
+                var btn = document.getElementById('sfDispatchBtn');
+                if(!btn){ return; }
+                btn.addEventListener('click', async function(){
+                    var token = getAuthToken();
+                    if(!token){
+                        setStatus('error', '로그인이 필요합니다.');
+                        return;
+                    }
+                    var sel = document.getElementById('sfModel');
+                    var modelKey = sel ? sel.value : 'kling-2';
+                    btn.disabled = true;
+                    setStatus('loading', '작업큐 등록 중...');
+                    try {
+                        var r = await fetch(SUPABASE_URL + '/functions/v1/shorts-dispatch', {
+                            method: 'POST',
+                            headers: {
+                                'Authorization': 'Bearer ' + token,
+                                'apikey': SUPABASE_KEY,
+                                'Content-Type': 'application/json'
+                            },
+                            body: JSON.stringify({
+                                title: PROJECT_TITLE,
+                                script: SCRIPT_TEXT,
+                                modelKey: modelKey,
+                                aspect: '9:16'
+                            })
+                        });
+                        var d = await r.json().catch(function(){ return null; });
+                        if(r.status === 202 && d && d.status === 'queued'){
+                            setStatus('ok', '작업큐에 등록됐습니다 (job: ' + d.job_id + '). 실제 렌더는 공급자 키 연결(P3) 후 자동 생성됩니다.');
+                        } else if(d && d.status === 'held'){
+                            setStatus('info', d.message + ' (보류 사유: ' + d.reason + ')');
+                        } else {
+                            var msg = (d && (d.message || d.error)) ? (d.message || d.error) : '백엔드 오류 (HTTP ' + r.status + ')';
+                            setStatus('error', msg);
+                        }
+                    } catch(err){
+                        console.error('숏폼 작업큐 등록 실패', { err: err });
+                        setStatus('error', '요청 실패: ' + (err && err.message ? err.message : '네트워크 오류'));
+                    } finally {
+                        btn.disabled = false;
+                    }
+                });
+            }
+
             renderBoard();
             bindRights();
+            fillModelSelect();
+            bindDispatch();
         })();
     </script>
     <script src="../js/secure-storage.js"></script>
     <script src="../js/auth-guard.js"></script>
+    <!-- AI 게이트웨이(모델 카탈로그·비용 계산 공용) -->
+    <script src="../js/ai-gateway.js"></script>
     <script>
         if("serviceWorker" in navigator){ navigator.serviceWorker.register("/divoost-website/sns-platform/sw.js").catch(function(){}); }
     </script>
