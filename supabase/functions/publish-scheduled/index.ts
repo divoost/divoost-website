@@ -10,6 +10,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders, handleCors } from "../_shared/cors.ts";
 import { decryptToken } from "../_shared/token-crypto.ts";
 import { publishFacebook, publishInstagram, MediaItem, PublishResult } from "../_shared/social-publish.ts";
+import { evaluatePublishGuard, DEFAULT_CHANNEL_POLICIES } from "../_shared/publish-guard.ts";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // @ts-ignore Deno
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -64,12 +67,44 @@ serve(async (req) => {
     const media: MediaItem[] = Array.isArray(post.media) ? post.media : [];
     const results: Record<string, any> = {};
     let anyFail = false;
+    let blockedHold = false; // 가드 보류(일시적, 재시도 소모 X)
 
     for (const channel of channels) {
       try {
         if (channel !== "facebook" && channel !== "instagram") {
           results[channel] = { ok: false, message: `${channel} 예약 발행은 아직 지원하지 않습니다` };
           anyFail = true;
+          continue;
+        }
+
+        // 계정밴 방지 가드: 일일 한도·최소 간격 검사 (발행 직전)
+        // 발행 이력은 기존 컬럼만 사용(최근 24h 내 published 완료 시각 ≈ updated_at)
+        const since = new Date(Date.now() - DAY_MS).toISOString();
+        const { data: hist } = await supabase
+          .from("scheduled_posts")
+          .select("updated_at")
+          .eq("user_id", post.user_id)
+          .eq("status", "published")
+          .contains("channels", [channel])
+          .gte("updated_at", since);
+        const recentPublishMs = (hist || [])
+          .map((h: any) => new Date(h.updated_at).getTime())
+          .filter((n: number) => Number.isFinite(n));
+        const guard = evaluatePublishGuard({
+          nowMs: Date.now(),
+          recentPublishMs,
+          approved: true, // 승인 큐는 P5. 지금은 한도·간격만 실작동
+          policy: DEFAULT_CHANNEL_POLICIES[channel],
+        });
+        if (!guard.allowed) {
+          results[channel] = {
+            ok: false,
+            held: true,
+            reason: guard.reason,
+            retryAfterMs: guard.retryAfterMs,
+            message: `발행 보류(${guard.reason}) — 계정 보호를 위해 다음 주기에 재시도`,
+          };
+          blockedHold = true;
           continue;
         }
 
@@ -110,10 +145,17 @@ serve(async (req) => {
     }
 
     // 상태 갱신 + 재시도
-    if (!anyFail) {
+    if (!anyFail && !blockedHold) {
       await supabase
         .from("scheduled_posts")
         .update({ status: "published", result: results, last_error: null })
+        .eq("id", post.id);
+    } else if (!anyFail && blockedHold) {
+      // 보류만 발생(실발행 실패 없음): 시도 횟수 소모 없이 다음 크론 재시도
+      // 선점 시 올린 attempts를 원복한다.
+      await supabase
+        .from("scheduled_posts")
+        .update({ status: "pending", attempts: post.attempts || 0, result: results, last_error: null })
         .eq("id", post.id);
     } else {
       const attempts = (post.attempts || 0) + 1;

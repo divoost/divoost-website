@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   evaluatePublishGuard,
   GUARD_REASON,
+  DEFAULT_CHANNEL_POLICIES,
   type ChannelPolicy,
 } from "./publish-guard.ts";
 
@@ -143,4 +144,26 @@ test("일일 한도가 음수면 무제한으로 간주한다", () => {
     policy: { dailyLimit: -1, minIntervalMs: 0, requiresApproval: false },
   });
   assert.equal(r.allowed, true);
+});
+
+test("기본 정책(facebook/instagram)이 보수적 값으로 정의돼 있다", () => {
+  for (const ch of ["facebook", "instagram"]) {
+    const p = DEFAULT_CHANNEL_POLICIES[ch];
+    assert.ok(p, `${ch} 정책 존재`);
+    assert.ok(p.dailyLimit > 0 && p.dailyLimit <= 25, `${ch} 한도 보수적`);
+    assert.ok(p.minIntervalMs > 0, `${ch} 간격 존재`);
+  }
+});
+
+test("기본 정책으로 한도 초과 시 차단된다(instagram 25건)", () => {
+  const now = 1_000 * HOUR;
+  const history = Array.from({ length: 25 }, (_, i) => now - i * 10 * MIN);
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: history,
+    approved: true,
+    policy: DEFAULT_CHANNEL_POLICIES.instagram,
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.DAILY_LIMIT);
 });

@@ -38,6 +38,16 @@ export interface GuardResult {
   retryAfterMs?: number; // MIN_INTERVAL일 때 다음 시도까지 남은 ms
 }
 
+// 채널별 기본 정책 (조정 가능한 보수적 기본값).
+// - instagram dailyLimit 25: Meta Content Publishing API의 24시간당 25개 제한 근거.
+// - facebook dailyLimit 25: 공식 수치 없음 → IG와 동일한 보수값(임의).
+// - minIntervalMs 5분: 공식 수치 없음 → 자동발행 스팸 탐지 회피용 보수값(임의).
+// - requiresApproval false: 승인 큐 테이블은 아직 없음(P5). 구조만 연결.
+export const DEFAULT_CHANNEL_POLICIES: Record<string, ChannelPolicy> = {
+  facebook: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: false },
+  instagram: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: false },
+};
+
 /**
  * 발행 허용 여부를 판정한다. 부작용 없음.
  * 차단 우선순위: 승인 → 일일 한도 → 최소 간격.
