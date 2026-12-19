@@ -2,7 +2,8 @@
   "name": "divoost-website",
   "private": true,
   "scripts": {
-    "dev": "vercel dev"
+    "dev": "vercel dev",
+    "test": "node --experimental-strip-types --test \"supabase/functions/_shared/**/*.test.ts\""
   },
   "dependencies": {
     "crypto-js": "^4.2.0",
