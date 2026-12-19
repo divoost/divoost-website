@@ -237,3 +237,85 @@ test("알 수 없는 채널이거나 미승인이면 이력 조회 없이 차단
   assert.equal(unapproved.reason, GUARD_REASON.NEEDS_APPROVAL);
   assert.equal(called, 0);
 });
+
+// --- P4 다채널 확장: 신규 채널(tiktok/youtube/threads/x) 정책 ---
+// 어댑터 미구현 상태에서 실발행을 막기 위해 requiresApproval로 승인 큐 경유를 강제한다.
+
+test("신규 채널(tiktok/youtube/threads/x) 정책이 존재하고 승인이 필요하다", () => {
+  for (const ch of ["tiktok", "youtube", "threads", "x"]) {
+    const p = DEFAULT_CHANNEL_POLICIES[ch];
+    assert.ok(p, `${ch} 정책 존재`);
+    assert.equal(p.requiresApproval, true, `${ch} 승인 큐 경유 강제`);
+    assert.ok(p.dailyLimit > 0 && p.dailyLimit <= 25, `${ch} 일일 한도 보수적`);
+    assert.equal(p.minIntervalMs, 5 * MIN, `${ch} 최소 간격 5분`);
+  }
+});
+
+test("신규 채널은 미승인이면 발행을 차단한다(needs_approval)", () => {
+  for (const ch of ["tiktok", "youtube", "threads", "x"]) {
+    const r = evaluatePublishGuard({
+      nowMs: 1_000 * HOUR,
+      recentPublishMs: [],
+      approved: false,
+      policy: DEFAULT_CHANNEL_POLICIES[ch],
+    });
+    assert.equal(r.allowed, false, `${ch} 차단`);
+    assert.equal(r.reason, GUARD_REASON.NEEDS_APPROVAL);
+  }
+});
+
+test("신규 채널은 미승인 시 이력 조회 없이 차단한다", async () => {
+  let called = 0;
+  const loadRecentPublishMs = async () => {
+    called++;
+    return [];
+  };
+  const r = await evaluatePublishGuardWithHistory({
+    nowMs: 1_000 * HOUR,
+    approved: false,
+    policy: DEFAULT_CHANNEL_POLICIES.tiktok,
+    loadRecentPublishMs,
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.NEEDS_APPROVAL);
+  assert.equal(called, 0);
+});
+
+test("신규 채널이 승인되어도 일일 한도·최소 간격은 그대로 적용된다", () => {
+  const now = 1_000 * HOUR;
+  // 25건 모두 24h 내 → 일일 한도(25) 도달. 간격 10분 > 5분
+  const history = Array.from({ length: 25 }, (_, i) => now - i * 10 * MIN);
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: history,
+    approved: true,
+    policy: DEFAULT_CHANNEL_POLICIES.tiktok,
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.DAILY_LIMIT);
+});
+
+test("신규 채널이 승인되고 한도·간격을 충족하면 통과한다(가드 자체는 중립)", () => {
+  const now = 1_000 * HOUR;
+  const r = evaluatePublishGuard({
+    nowMs: now,
+    recentPublishMs: [now - 10 * MIN],
+    approved: true,
+    policy: DEFAULT_CHANNEL_POLICIES.youtube,
+  });
+  assert.equal(r.allowed, true);
+});
+
+test("기존 채널(facebook/instagram)은 승인 없이 발행 가능하다(회귀 방지)", () => {
+  for (const ch of ["facebook", "instagram"]) {
+    const p = DEFAULT_CHANNEL_POLICIES[ch];
+    assert.equal(p.requiresApproval, false, `${ch} 승인 불필요 유지`);
+    const r = evaluatePublishGuard({
+      nowMs: 1_000 * HOUR,
+      recentPublishMs: [],
+      approved: false,
+      policy: p,
+    });
+    assert.equal(r.allowed, true, `${ch} 통과`);
+  }
+});

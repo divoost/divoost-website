@@ -45,9 +45,16 @@ export interface GuardResult {
 // - facebook dailyLimit 25: 공식 수치 없음 → IG와 동일한 보수값(임의).
 // - minIntervalMs 5분: 공식 수치 없음 → 자동발행 스팸 탐지 회피용 보수값(임의).
 // - requiresApproval false: 승인 큐 테이블은 아직 없음(P5). 구조만 연결.
+// - P4 신규 채널(tiktok/youtube/threads/x): 발행 어댑터 미구현 → requiresApproval true로
+//   승인 큐 경유를 강제해 P5(승인 큐) 전까지 실발행을 차단한다.
+//   dailyLimit 25·minIntervalMs 5분은 공식 수치가 아닌 기존 FB/IG와 동일한 보수 임의값.
 export const DEFAULT_CHANNEL_POLICIES: Record<string, ChannelPolicy> = {
   facebook: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: false },
   instagram: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: false },
+  tiktok: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: true },
+  youtube: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: true },
+  threads: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: true },
+  x: { dailyLimit: 25, minIntervalMs: 5 * 60 * 1000, requiresApproval: true },
 };
 
 /**
