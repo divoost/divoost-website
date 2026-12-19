@@ -60,7 +60,7 @@ divoost-website/
 - 승인 큐(`approved`)는 구조만 연결, 실작동 X(승인 테이블 없음, P5).
 - `node --experimental-strip-types --check`는 `.ts`를 JS로 파싱해 `as const` 등에서 실패함 → `--test` 실행 또는 타입 제거 후 구문 검증 사용.
 
-### 완료 (P2 작업큐 연결) ✅
+### 완료 (P2 작업큐 연결, main 통합) ✅
 **shorts.html 데모 → 작업큐 스켈레톤** — 실호출 자리만 만들고 키 없으면 held(비용 0).
 - `supabase/functions/_shared/shorts-job.ts` — 순수 판정 로직(DB·네트워크 無)
   - 입력 검증(제목/대본/모델/화멸비/초수) + held/queued 판정 + 상태 머신(queued→generating→succeeded|failed)
