@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   evaluatePublishGuard,
+  evaluatePublishGuardWithHistory,
   GUARD_REASON,
   DEFAULT_CHANNEL_POLICIES,
   type ChannelPolicy,
@@ -166,4 +167,73 @@ test("기본 정책으로 한도 초과 시 차단된다(instagram 25건)", () =
   });
   assert.equal(r.allowed, false);
   assert.equal(r.reason, GUARD_REASON.DAILY_LIMIT);
+});
+
+test("이력 조회가 실패하면 발행을 보류하고(fail-closed) 오류를 로그로 남긴다", async (t) => {
+  const errorMock = t.mock.method(console, "error", () => {});
+  const r = await evaluatePublishGuardWithHistory({
+    nowMs: 1_000 * HOUR,
+    approved: true,
+    policy: basePolicy,
+    loadRecentPublishMs: async () => {
+      throw new Error("db connection timeout");
+    },
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.HISTORY_UNAVAILABLE);
+  assert.equal(r.retryAfterMs, undefined);
+  assert.equal(errorMock.mock.calls.length, 1);
+  const logged = JSON.parse(String(errorMock.mock.calls[0].arguments[0]));
+  assert.equal(logged.evt, "publish_guard_history_error");
+  assert.equal(logged.message, "db connection timeout");
+});
+
+test("이력 조회가 null/undefined를 반환하더라도 안전하게 빈 이력으로 처리한다", async () => {
+  for (const empty of [null, undefined]) {
+    const r = await evaluatePublishGuardWithHistory({
+      nowMs: 1_000 * HOUR,
+      approved: true,
+      policy: basePolicy,
+      loadRecentPublishMs: async () => empty,
+    });
+    assert.equal(r.allowed, true);
+  }
+});
+
+test("이력 조회 성공 시 조회된 이력으로 간격·한도를 판정한다", async () => {
+  const now = 1_000 * HOUR;
+  const r = await evaluatePublishGuardWithHistory({
+    nowMs: now,
+    approved: true,
+    policy: basePolicy,
+    loadRecentPublishMs: async () => [now - 5 * MIN],
+  });
+  assert.equal(r.allowed, false);
+  assert.equal(r.reason, GUARD_REASON.MIN_INTERVAL);
+  assert.equal(r.retryAfterMs, 25 * MIN);
+});
+
+test("알 수 없는 채널이거나 미승인이면 이력 조회 없이 차단한다", async () => {
+  let called = 0;
+  const loadRecentPublishMs = async () => {
+    called++;
+    return [];
+  };
+
+  const unknown = await evaluatePublishGuardWithHistory({
+    nowMs: 1_000 * HOUR,
+    approved: true,
+    policy: null,
+    loadRecentPublishMs,
+  });
+  assert.equal(unknown.reason, GUARD_REASON.UNKNOWN_CHANNEL);
+
+  const unapproved = await evaluatePublishGuardWithHistory({
+    nowMs: 1_000 * HOUR,
+    approved: false,
+    policy: { ...basePolicy, requiresApproval: true },
+    loadRecentPublishMs,
+  });
+  assert.equal(unapproved.reason, GUARD_REASON.NEEDS_APPROVAL);
+  assert.equal(called, 0);
 });

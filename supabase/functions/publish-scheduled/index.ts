@@ -10,7 +10,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders, handleCors } from "../_shared/cors.ts";
 import { decryptToken } from "../_shared/token-crypto.ts";
 import { publishFacebook, publishInstagram, MediaItem, PublishResult } from "../_shared/social-publish.ts";
-import { evaluatePublishGuard, DEFAULT_CHANNEL_POLICIES } from "../_shared/publish-guard.ts";
+import { evaluatePublishGuardWithHistory, DEFAULT_CHANNEL_POLICIES } from "../_shared/publish-guard.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -80,22 +80,25 @@ serve(async (req) => {
 
         // 계정밴 방지 가드: 일일 한도·최소 간격 검사 (발행 직전)
         // 발행 이력은 기존 컬럼만 사용(최근 24h 내 published 완료 시각 ≈ updated_at)
-        const since = new Date(Date.now() - DAY_MS).toISOString();
-        const { data: hist } = await supabase
-          .from("scheduled_posts")
-          .select("updated_at")
-          .eq("user_id", post.user_id)
-          .eq("status", "published")
-          .contains("channels", [channel])
-          .gte("updated_at", since);
-        const recentPublishMs = (hist || [])
-          .map((h: any) => new Date(h.updated_at).getTime())
-          .filter((n: number) => Number.isFinite(n));
-        const guard = evaluatePublishGuard({
+        // 이력 조회 실패 시 발행하지 않고 다음 주기로 보류(fail-closed)
+        const guard = await evaluatePublishGuardWithHistory({
           nowMs: Date.now(),
-          recentPublishMs,
           approved: true, // 승인 큐는 P5. 지금은 한도·간격만 실작동
           policy: DEFAULT_CHANNEL_POLICIES[channel],
+          loadRecentPublishMs: async () => {
+            const since = new Date(Date.now() - DAY_MS).toISOString();
+            const { data: hist, error: histErr } = await supabase
+              .from("scheduled_posts")
+              .select("updated_at")
+              .eq("user_id", post.user_id)
+              .eq("status", "published")
+              .contains("channels", [channel])
+              .gte("updated_at", since);
+            if (histErr) throw histErr;
+            return (hist || [])
+              .map((h: any) => new Date(h.updated_at).getTime())
+              .filter((n: number) => Number.isFinite(n));
+          },
         });
         if (!guard.allowed) {
           results[channel] = {

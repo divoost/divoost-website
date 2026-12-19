@@ -39,27 +39,31 @@ divoost-website/
 
 ## 4. 현재 작업: 숏폼 팩토리 활성화 (지시서 = docs/shorts-factory-activation-plan.md)
 
-### 완료 (P1 안전 핵심) ✅
+### 완료 (P1 안전 핵심 + A·B) ✅
 **계정밴 방지 발행 가드** — 다채널 자동 발행 시 플랫폼 스팸 탐지로 계정이 정지되는 것 방지.
 - `supabase/functions/_shared/publish-guard.ts` — 순수 판정 로직(DB·네트워크 無)
   - 검사: ①승인 큐 ②일일 한도(24h rolling) ③최소 간격
   - `evaluatePublishGuard(input) → { allowed, reason?, retryAfterMs? }`
+  - `evaluatePublishGuardWithHistory(input)` — 이력 조회 함수 주입형. **조회 실패 시 이력 0건으로 통과시키지 않고 보류(fail-closed, `history_unavailable`)** + 오류 로그 기록
   - `DEFAULT_CHANNEL_POLICIES`: IG 25/24h(Meta 공식), 간격 5분(보수적 임의값)
-- `publish-guard.test.ts` — 13케이스(엣지 포함) 전부 통과
+- `publish-guard.test.ts` — 17케이스(엣지·비동기 실패 포함) 전부 통과
 - `publish-scheduled/index.ts` — 각 채널 발행 직전 가드 호출. 보류 시 시도 소모 없이 다음 크론 재시도.
   - 발행 이력은 기존 컬럼만 사용(최근 24h published의 `updated_at` 근사)
+  - **A(관측성)**: 보류 시 `publish_guard_hold` 구조화 로그(user_id 앞 8자만), 요청 종료 시 `publish_scheduled_summary`(processed/held) 로그
+- **B(UI 안내)**: `sns-platform/pages/shorts.html`에 채널당 24h 25회·최소 5분 간격 및 자동 보류 안내 표시
 
 ### 알려진 한계 (Kimi가 건드릴 때 주의)
 - 발행 시각을 `updated_at`으로 근사 — `published_at` 컬럼 없음(스키마 변경은 마스터 승인).
 - 부분 성공 후 재시도 시 이미 published된 채널 중복 가능성 = **기존 코드의 문제**(가드와 무관, 범위 밖).
+  - FB 성공·IG 실패/보류 시 글이 `published`가 아니게 되어, 성공한 FB 발행도 24h 한도·간격 집계에서 빠짐. 후속 과제.
 - 승인 큐(`approved`)는 구조만 연결, 실작동 X(승인 테이블 없음, P5).
+- `node --experimental-strip-types --check`는 `.ts`를 JS로 파싱해 `as const` 등에서 실패함 → `--test` 실행 또는 타입 제거 후 구문 검증 사용.
 
 ## 5. 다음 단계 (비용·게이트 표시)
 | 단계 | 내용 | 비용 | 게이트 |
 |---|---|---|---|
 | P0 | 가드 Supabase 배포·실동작 검증 | 0 | 마스터 직접 |
-| A | 가드 관측성(보류 집계 로그) | 0 | 없음 |
-| B | shorts.html에 한도·간격 표시 | 0 | 없음 |
+| P2 | shorts.html 데모 → 작업큐 스켈레톤 연결(키 없으면 held) | 0 | 없음 |
 | P5(일부) | 승인 큐 실작동 | 0 | ⚠️ 운영DB 테이블 → 마스터 승인 |
 | P3 | Replicate/Fal 영상키 실생성 | **발생** | ⚠️ 예산 승인 |
 | P4 | TikTok/YouTube 등 채널 확장 | 0(코드) | ⚠️ SNS 앱 승인 선행 |
