@@ -2,6 +2,7 @@
 // pg_cron이 1분마다 호출. 발행 시각이 지난 pending 예약을 선점→발행→상태/재시도 갱신.
 // 무단 호출 방지: x-cron-secret 헤더가 환경변수 CRON_SECRET과 일치해야 함.
 // FB/IG는 서버측 URL 기반 발행 지원. TikTok 예약은 청크 업로드 복잡도로 v1 미지원(즉시발행은 클라이언트에서 가능).
+// 그 외 채널(tiktok/youtube/threads/x 등)은 P4 held 어댑터 — 가드 정책(requiresApproval)으로 보류만 하고 실발행은 하지 않는다.
 
 // @ts-ignore Deno
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
@@ -72,18 +73,17 @@ serve(async (req) => {
 
     for (const channel of channels) {
       try {
-        if (channel !== "facebook" && channel !== "instagram") {
-          results[channel] = { ok: false, message: `${channel} 예약 발행은 아직 지원하지 않습니다` };
-          anyFail = true;
-          continue;
-        }
+        // 실발행 어댑터가 준비된 채널(FB/IG)만 구조상 승인 통과.
+        // 나머지 채널(신규/미지원)은 미승인 고정 → 정책의 requiresApproval에 의해 보류된다.
+        const hasAdapter = channel === "facebook" || channel === "instagram";
 
-        // 계정밴 방지 가드: 일일 한도·최소 간격 검사 (발행 직전)
+        // 계정밴 방지 가드: 승인 큐 → 일일 한도 → 최소 간격 검사 (발행 직전)
         // 발행 이력은 기존 컬럼만 사용(최근 24h 내 published 완료 시각 ≈ updated_at)
         // 이력 조회 실패 시 발행하지 않고 다음 주기로 보류(fail-closed)
+        // 신규 채널(tiktok/youtube/threads/x)은 미승인이면 이력 조회 전에 needs_approval로 보류
         const guard = await evaluatePublishGuardWithHistory({
           nowMs: Date.now(),
-          approved: true, // 승인 큐는 P5. 지금은 한도·간격만 실작동
+          approved: hasAdapter, // 승인 큐는 P5. 어댑터 채널만 한도·간격을 실작동, 신규 채널은 미승인 고정
           policy: DEFAULT_CHANNEL_POLICIES[channel],
           loadRecentPublishMs: async () => {
             const since = new Date(Date.now() - DAY_MS).toISOString();
@@ -117,6 +117,29 @@ serve(async (req) => {
             channel,
             reason: guard.reason,
             retryAfterMs: guard.retryAfterMs ?? null,
+            at: new Date().toISOString(),
+          }));
+          continue;
+        }
+
+        // 방어: 가드를 통과했어도 발행 어댑터가 없는 채널은 발행하지 않고 보류한다.
+        // 현재 신규 채널 정책은 requiresApproval:true라 앞 단계에서 보류되지만,
+        // 정책이 requiresApproval:false로 바뀐 예외 케이스에서 IG API로 잘못 발행하는 것을 막는다.
+        if (!hasAdapter) {
+          results[channel] = {
+            ok: false,
+            held: true,
+            reason: "adapter_unavailable",
+            message: `${channel} 발행 어댑터는 준비 중입니다 — 채널 연동·승인 완료 후 이용할 수 있습니다`,
+          };
+          blockedHold = true;
+          console.warn(JSON.stringify({
+            evt: "publish_guard_hold",
+            postId: post.id,
+            user: String(post.user_id || "").slice(0, 8),
+            channel,
+            reason: "adapter_unavailable",
+            retryAfterMs: null,
             at: new Date().toISOString(),
           }));
           continue;
