@@ -113,6 +113,8 @@ export interface ShortsJob {
   status: JobStatus;
   request: ShortsJobRequest;
   createdAtMs: number;
+  outputUrl?: string; // 렌더 성공 시 결과 영상 URL (GET 평에 포함)
+  error?: string; // 실패 사유 (GET 평에 포함, 최대 500자)
 }
 
 export type DispatchResult =
