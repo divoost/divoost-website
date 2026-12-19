@@ -5,7 +5,7 @@
 ## 1.0 DIVOOST
 | # | 할 일 | 상태 | 메모 |
 |---|---|---|---|
-| ① | 발행 가드 Supabase 배포(P0) | 🔲 | 방법 안내함. 선행: 가드 브랜치 머지/체크아웃 → `npx supabase link --project-ref unruyezigyybnuvgdgdt` → `functions deploy publish-scheduled`. 새 env 불필요 |
+| ① | 발행 가드 Supabase 배포(P0) | 🔲 | 가드 이미 main 머지됨(#170~172). main에서 배포만: `git checkout main && git pull` → `npx supabase link --project-ref unruyezigyybnuvgdgdt` → `npx supabase functions deploy publish-scheduled`. 새 env 불필요, 배포 즉시 작동 |
 | ② | Facebook 앱 라이브 전환 / 권한 추가 | ⬜ | |
 | ③ | SNS 채널 앱 승인(TikTok 등 확장용) | ⬜ | |
 
