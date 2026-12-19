@@ -135,6 +135,36 @@
                 status:'pending'
             };
 
+            // 서버 발행 지원 채널이 실제로 연결돼 있는지 선확인(미연결이면 발행 시각에 실패하므로 사전 경고).
+            // 확인 자체가 실패하면 흐름을 막지 않고 그대로 저장(fail-open).
+            var supported=channels.filter(function(c){return SERVER_CHANNELS[c];});
+            checkConnectedChannels(function(connected){
+                if(connected && supported.length){
+                    var missing=supported.filter(function(c){return connected.indexOf(c)<0;});
+                    if(missing.length){
+                        if(!confirm('다음 채널이 아직 연결되지 않았습니다: '+missing.join(', ')+'\n설정에서 계정 연결 전에는 예약 시각에 발행이 실패합니다.\n그래도 등록할까요?')) return;
+                    }
+                }
+                saveSchedule(row,date,time);
+            });
+        }
+
+        // social_accounts에 연결된 채널 목록을 조회. 실패 시 null(경고 생략)로 콜백.
+        function checkConnectedChannels(cb){
+            fetch(SUPABASE_URL+'/rest/v1/social_accounts?select=channel',{
+                headers:restHeaders()
+            }).then(function(r){
+                if(!r.ok) throw new Error('HTTP '+r.status);
+                return r.json();
+            }).then(function(rows){
+                cb((rows||[]).map(function(x){return x.channel;}));
+            }).catch(function(err){
+                console.warn('계정 연결 확인 실패(예약은 계속 진행)', err);
+                cb(null);
+            });
+        }
+
+        function saveSchedule(row,date,time){
             fetch(SUPABASE_URL+'/rest/v1/scheduled_posts',{
                 method:'POST',
                 headers:restHeaders({'Prefer':'return=minimal'}),
